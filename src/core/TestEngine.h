@@ -19,17 +19,29 @@ struct TestResult {
     std::string actualOutput;
     std::string expectedOutput;
     std::string message;
+    bool timeLimitExceeded = false;
+    bool compilerError = false;
 };
 
 class TestEngine {
+private:
+    std::string compilerCmd;
+
+    static std::string readFileContent(const std::string& filePath);
+    static void writeFileContent(const std::string& filePath, const std::string& content);
+
 public:
+    explicit TestEngine(std::string compilerCmd = "g++");
+    virtual ~TestEngine() = default;
+
     static std::string normalizeLineEndings(const std::string& text);
     static std::string normalizeWhitespace(const std::string& text);
     static Verdict compareOutputs(const std::string& actual, const std::string& expected);
 
     TestResult evaluate(const Task& task, const std::string& sourceCode) const;
+
 protected:
-    virtual std::string runOnInput(const std::string& sourceCode, const std::string& input, int timeLimitMs) const;
+    virtual std::string runOnInput(const std::string& executablePath, const std::string& input, int timeLimitMs, bool& tleOut) const;
 
 };
 

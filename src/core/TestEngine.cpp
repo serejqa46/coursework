@@ -1,6 +1,38 @@
 #include "TestEngine.h"
 #include "Exception.h"
 #include <cctype>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace fs = std::filesystem;
+
+TestEngine::TestEngine(std::string compilerCmd)
+    : compilerCmd(std::move(compilerCmd)) {}
+
+std::string TestEngine::readFileContent(const std::string& filePath) {
+    std::ifstream in(filePath, std::ios::binary);
+    if (!in.is_open()) {
+        return "";
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+void TestEngine::writeFileContent(const std::string& filePath, const std::string& content) {
+    std::ofstream out(filePath, std::ios::binary);
+    if (!out.is_open()) {
+        throw SystemException::fileOpenError(filePath, true);
+    }
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    if (!out.good()) {
+        throw SystemException("Ошибка записи временного файла '" + filePath + "'",
+                              SystemException::FileWriteErr);
+    }
+}
 
 std::string TestEngine::normalizeLineEndings(const std::string& text) {
     std::string result;
@@ -52,8 +84,41 @@ Verdict TestEngine::compareOutputs(const std::string& actual, const std::string&
     return Verdict::WA;
 }
 
-std::string TestEngine::runOnInput(const std::string& /*sourcCode*/, const std::string& input, int /*timeLimitMs*/) const {
-    return input;
+std::string TestEngine::runOnInput(const std::string& executablePath,
+                                 const std::string& input,
+                                 int timeLimitMs,
+                                 bool& tleOut) const {
+    tleOut = false;
+
+    fs::path tempDir = fs::temp_directory_path() / "olymp_judge_run";
+    std::error_code ec;
+    fs::create_directories(tempDir, ec);
+
+    fs::path inFile = tempDir / "input.txt";
+    fs::path outFile = tempDir / "output.txt";
+    writeFileContent(inFile.string(), input);
+
+#ifdef _WIN32
+    std::string runCmd = "\"" + executablePath + "\" < \"" + inFile.string() + "\" > \"" + outFile.string() + "\"";
+#else
+    std::string runCmd = "\"" + executablePath + "\" < \"" + inFile.string() + "\" > \"" + outFile.string() + "\"";
+#endif
+
+    auto startTime = std::chrono::steady_clock::now();
+    int exitCode = std::system(runCmd.c_str());
+    auto endTime = std::chrono::steady_clock::now();
+
+    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count();
+    if (timeLimitMs > 0 && elapsedMs > timeLimitMs) {
+        tleOut = true;
+        return "";
+    }
+
+    if (exitCode != 0) {
+        return readFileContent(outFile.string());
+    }
+
+    return readFileContent(outFile.string());
 }
 
 TestResult TestEngine::evaluate(const Task& task, const std::string& sourceCode) const {
@@ -68,7 +133,33 @@ TestResult TestEngine::evaluate(const Task& task, const std::string& sourceCode)
     if (testCount == 0) {
         result.verdict = Verdict::OK;
         result.earnedPoints = task.getPoints();
-        result.message = "Тесты отсутствуют - задача решена";
+        result.message = "Тесты отсутствуют — задача засчитана";
+        return result;
+    }
+
+    fs::path workDir = fs::temp_directory_path() / "olymp_judge_build";
+    std::error_code ec;
+    fs::create_directories(workDir, ec);
+
+    fs::path srcFile = workDir / "solution.cpp";
+#ifdef _WIN32
+    fs::path exeFile = workDir / "solution.exe";
+#else
+    fs::path exeFile = workDir / "solution.out";
+#endif
+    fs::path compileLog = workDir / "compile_err.txt";
+
+    writeFileContent(srcFile.string(), sourceCode);
+
+    std::string compileCmd = compilerCmd + " -O2 -std=c++17 \"" + srcFile.string() +
+                             "\" -o \"" + exeFile.string() + "\" 2> \"" + compileLog.string() + "\"";
+    int compileStatus = std::system(compileCmd.c_str());
+
+    if (compileStatus != 0 || !fs::exists(exeFile)) {
+        result.verdict = Verdict::WA;
+        result.compileError = true;
+        result.actualOutput = readFileContent(compileLog.string());
+        result.message = "Ошибка компиляции решения";
         return result;
     }
 
@@ -79,7 +170,20 @@ TestResult TestEngine::evaluate(const Task& task, const std::string& sourceCode)
 
     for (int i = 0; i < testCount; ++i) {
         const TestCase& tc = task[i];
-        std::string actual = runOnInput(sourceCode, tc.input, task.getTimeLimit());
+        bool tle = false;
+        std::string actual = runOnInput(exeFile.string(), tc.input, task.getTimeLimit(), tle);
+
+        if (tle) {
+            result.verdict = Verdict::WA;
+            result.timeLimitExceeded = true;
+            result.failedTestNumber = i + 1;
+            result.actualOutput = actual;
+            result.expectedOutput = tc.expectedOutput;
+            result.earnedPoints = 0;
+            result.message = "Превышен лимит времени на тесте #" + std::to_string(i + 1);
+            return result;
+        }
+
         Verdict v = compareOutputs(actual, tc.expectedOutput);
 
         if (v == Verdict::OK) {
@@ -113,7 +217,7 @@ TestResult TestEngine::evaluate(const Task& task, const std::string& sourceCode)
     result.verdict = Verdict::OK;
     result.earnedPoints = task.getPoints();
     result.message = "Все тесты пройдены (" + std::to_string(result.passedTests) + "/" +
-        std::to_string(result.totalTests) + ")";
+                     std::to_string(result.totalTests) + ")";
     return result;
 }
 
