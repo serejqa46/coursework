@@ -157,7 +157,7 @@ TestResult TestEngine::evaluate(const Task& task, const std::string& sourceCode)
 
     if (compileStatus != 0 || !fs::exists(exeFile)) {
         result.verdict = Verdict::WA;
-        result.compileError = true;
+        result.compilerError = true;
         result.actualOutput = readFileContent(compileLog.string());
         result.message = "Ошибка компиляции решения";
         return result;
