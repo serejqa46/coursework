@@ -63,7 +63,8 @@ public:
     // getter's
     const string& getTitle()const { return title; }
     int getTimeLimit()const { return timeLimit; }
-    int getTestCount()const { return testCount; }
+    int getTestCount()const;
+
     int getDifficulty()const { return difficulty; }
     int getPoints()const { return points; }
     const string& getStatement() const { return statement; }

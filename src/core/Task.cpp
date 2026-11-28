@@ -140,6 +140,8 @@ bool Task::operator!=(const Task& other) const {
     return !(*this == other);
 }
 
+int Task::getTestCount() const { return testCount; }
+
 istream& operator>>(istream& is, Task& otherTask) {
     is >> otherTask.title >> otherTask.timeLimit >> otherTask.testCount >> otherTask.points >> otherTask.difficulty;
 
