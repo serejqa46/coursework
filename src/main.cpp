@@ -1,4 +1,5 @@
-#include "gui/MainWindow.h"
+#include "MainWindow.h"
+
 #include <QApplication>
 
 int main(int argc, char* argv[]) {
