@@ -1,8 +1,8 @@
 #include "Exception.h"
-
+#include <utility>
 
 SystemException::SystemException(std::string errorMessage, int errorCode)
-    : message(errorMessage), code(errorCode) {}
+    : message(std::move(errorMessage)), code(errorCode) {}
 
 const char* SystemException::what() const noexcept {
     return message.c_str();

@@ -19,6 +19,7 @@ public:
 
     void exportTask (const Task& task, const std::string& packageName) const;
     Task importTask (const std::string& packagePath) const;
+    Task importAndSaveTask(const std::string& packagePath) const;
 };
 
 

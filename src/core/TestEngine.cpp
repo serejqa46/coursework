@@ -9,6 +9,15 @@
 
 namespace fs = std::filesystem;
 
+namespace {
+    std::string trimTrailingNewlines(std::string text) {
+        while (!text.empty() && text.back() == '\n') {
+            text.pop_back();
+        }
+        return text;
+    }
+} // namespace
+
 TestEngine::TestEngine(std::string compilerCmd)
     : compilerCmd(std::move(compilerCmd)) {}
 
@@ -51,7 +60,7 @@ std::string TestEngine::normalizeLineEndings(const std::string& text) {
 }
 
 std::string TestEngine::normalizeWhitespace(const std::string& text) {
-    std::string normalizedLines = normalizeLineEndings(text);
+    const std::string normalizedLines = normalizeLineEndings(text);
     std::string result;
     result.reserve(normalizedLines.size());
 
@@ -75,7 +84,10 @@ std::string TestEngine::normalizeWhitespace(const std::string& text) {
 }
 
 Verdict TestEngine::compareOutputs(const std::string& actual, const std::string& expected) {
-    if (normalizeLineEndings(actual) == normalizeLineEndings(expected)) {
+    const std::string normActual = trimTrailingNewlines(normalizeLineEndings(actual));
+    const std::string normExpected = trimTrailingNewlines(normalizeLineEndings(expected));
+
+    if (normActual == normExpected) {
         return Verdict::OK;
     }
     if (normalizeWhitespace(actual) == normalizeWhitespace(expected)) {
@@ -87,42 +99,41 @@ Verdict TestEngine::compareOutputs(const std::string& actual, const std::string&
 std::string TestEngine::runOnInput(const std::string& executablePath,
                                  const std::string& input,
                                  int timeLimitMs,
-                                 bool& tleOut) const {
+                                 bool& tleOut,
+                                 int& exitCodeOut) const {
     tleOut = false;
+    exitCodeOut = 0;
 
-    fs::path tempDir = fs::temp_directory_path() / "olymp_judge_run";
+    const fs::path tempDir = fs::temp_directory_path() / "olymp_judge_run";
     std::error_code ec;
     fs::create_directories(tempDir, ec);
 
-    fs::path inFile = tempDir / "input.txt";
-    fs::path outFile = tempDir / "output.txt";
+    const fs::path inFile = tempDir / "input.txt";
+    const fs::path outFile = tempDir / "output.txt";
+
+    fs::remove(outFile, ec);
     writeFileContent(inFile.string(), input);
 
-#ifdef _WIN32
-    std::string runCmd = "\"" + executablePath + "\" < \"" + inFile.string() + "\" > \"" + outFile.string() + "\"";
-#else
-    std::string runCmd = "\"" + executablePath + "\" < \"" + inFile.string() + "\" > \"" + outFile.string() + "\"";
-#endif
+    const std::string runCmd = "\"" + executablePath + "\" < \"" + inFile.string() +
+                             "\" > \"" + outFile.string() + "\"";
 
-    auto startTime = std::chrono::steady_clock::now();
-    int exitCode = std::system(runCmd.c_str());
-    auto endTime = std::chrono::steady_clock::now();
+    const auto startTime = std::chrono::steady_clock::now();
+    const int exitCode = std::system(runCmd.c_str());
+    const auto endTime = std::chrono::steady_clock::now();
 
-    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count();
+    exitCodeOut = exitCode;
+
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count();
     if (timeLimitMs > 0 && elapsedMs > timeLimitMs) {
         tleOut = true;
         return "";
-    }
-
-    if (exitCode != 0) {
-        return readFileContent(outFile.string());
     }
 
     return readFileContent(outFile.string());
 }
 
 TestResult TestEngine::evaluate(const Task& task, const std::string& sourceCode) const {
-    int testCount = task.getTestCount();
+    const int testCount = task.getTestCount();
     if (testCount < 0) {
         throw SystemException::invalidTestCount(testCount);
     }
@@ -137,23 +148,25 @@ TestResult TestEngine::evaluate(const Task& task, const std::string& sourceCode)
         return result;
     }
 
-    fs::path workDir = fs::temp_directory_path() / "olymp_judge_build";
+    const fs::path workDir = fs::temp_directory_path() / "olymp_judge_build";
     std::error_code ec;
     fs::create_directories(workDir, ec);
 
-    fs::path srcFile = workDir / "solution.cpp";
+    const fs::path srcFile = workDir / "solution.cpp";
 #ifdef _WIN32
-    fs::path exeFile = workDir / "solution.exe";
+    const fs::path exeFile = workDir / "solution.exe";
 #else
-    fs::path exeFile = workDir / "solution.out";
+    const fs::path exeFile = workDir / "solution.out";
 #endif
-    fs::path compileLog = workDir / "compile_err.txt";
+    const fs::path compileLog = workDir / "compile_err.txt";
 
+    fs::remove(exeFile, ec);
+    fs::remove(compileLog, ec);
     writeFileContent(srcFile.string(), sourceCode);
 
-    std::string compileCmd = compilerCmd + " -O2 -std=c++17 \"" + srcFile.string() +
-                             "\" -o \"" + exeFile.string() + "\" 2> \"" + compileLog.string() + "\"";
-    int compileStatus = std::system(compileCmd.c_str());
+    const std::string compileCmd = compilerCmd + " -O2 -std=c++17 \"" + srcFile.string() +
+                                   "\" -o \"" + exeFile.string() + "\" 2> \"" + compileLog.string() + "\"";
+    const int compileStatus = std::system(compileCmd.c_str());
 
     if (compileStatus != 0 || !fs::exists(exeFile)) {
         result.verdict = Verdict::WA;
@@ -171,7 +184,8 @@ TestResult TestEngine::evaluate(const Task& task, const std::string& sourceCode)
     for (int i = 0; i < testCount; ++i) {
         const TestCase& tc = task[i];
         bool tle = false;
-        std::string actual = runOnInput(exeFile.string(), tc.input, task.getTimeLimit(), tle);
+        int exitCode = 0;
+        const std::string actual = runOnInput(exeFile.string(), tc.input, task.getTimeLimit(), tle, exitCode);
 
         if (tle) {
             result.verdict = Verdict::WA;
@@ -184,7 +198,18 @@ TestResult TestEngine::evaluate(const Task& task, const std::string& sourceCode)
             return result;
         }
 
-        Verdict v = compareOutputs(actual, tc.expectedOutput);
+        if (exitCode != 0) {
+            result.verdict = Verdict::WA;
+            result.failedTestNumber = i + 1;
+            result.actualOutput = actual;
+            result.expectedOutput = tc.expectedOutput;
+            result.earnedPoints = 0;
+            result.message = "Ошибка выполнения (код " + std::to_string(exitCode) +
+                             ") на тесте #" + std::to_string(i + 1);
+            return result;
+        }
+
+        const Verdict v = compareOutputs(actual, tc.expectedOutput);
 
         if (v == Verdict::OK) {
             ++result.passedTests;

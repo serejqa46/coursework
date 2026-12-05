@@ -41,11 +41,13 @@ public:
     TestResult evaluate(const Task& task, const std::string& sourceCode) const;
 
 protected:
-    virtual std::string runOnInput(const std::string& executablePath, const std::string& input, int timeLimitMs, bool& tleOut) const;
-
+    virtual std::string runOnInput(const std::string& executablePath,
+                                 const std::string& input,
+                                 int timeLimitMs,
+                                 bool& tleOut,
+                                 int& exitCodeOut) const;
 };
 
 std::string verdictToString(Verdict verdict);
-
 
 #endif
